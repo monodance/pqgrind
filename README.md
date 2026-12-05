@@ -30,3 +30,8 @@ Progress is read from the on-screen counters (forge `X / 21`, research targets).
 ```
 python -m unittest discover -s tests -t .
 ```
+
+## Third-party content
+The screenshots in `screenshots/` and `pqgrind/data/win_emblem.png` contain artwork from
+*Puzzle Quest: Immortal Edition*, © Infinity Plus Two and 505 Games. They are used here only to
+test recognition and are not covered by this project's MIT license (see `LICENSE`).
