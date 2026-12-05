@@ -13,7 +13,7 @@ TW, TH = 12, 20
 # Counter boxes relative to the board rect (x, y, w, h): fractions of board width/height,
 # x measured from the board's right edge.
 FORGE_COUNTER = (0.20, 0.45, 0.415, 0.465)
-RESEARCH_COUNTERS = [(0.27, 0.43, yc - 0.025, yc + 0.025) for yc in (0.396, 0.526, 0.657, 0.787, 0.918)]
+RESEARCH_COUNTERS = [(0.27, 0.48, yc - 0.025, yc + 0.025) for yc in (0.396, 0.526, 0.657, 0.787, 0.918)]
 
 
 def crop(img, rect, box):
@@ -26,7 +26,7 @@ def glyphs(region) -> list[np.ndarray]:
     """Binary glyph images, left to right."""
     if region.size == 0:
         return []
-    gray = cv2.cvtColor(region, cv2.COLOR_BGR2GRAY)
+    gray = region.max(axis=2)  # brightest channel: completed counters turn red/yellow/blue
     _, m = cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
     n, _, st, _ = cv2.connectedComponentsWithStats(m)
     boxes = sorted((tuple(int(v) for v in st[i][:4]) for i in range(1, n)
@@ -67,10 +67,15 @@ class Counter:
         out = {}
         for box in RESEARCH_COUNTERS:
             val = self.read(img, rect, box)
-            if val is None:
-                continue
             yc = (box[2] + box[3]) / 2
-            key = clf.nearest_of(crop(img, rect, (0.15, 0.25, yc - 0.055, yc + 0.055)), "BGRYL")
+            icon = crop(img, rect, (0.15, 0.25, yc - 0.055, yc + 0.055))
+            if icon.size == 0 or icon.max(axis=2).mean() < 40:
+                continue  # no target in this row (spell with fewer targets)
+            if val is None:
+                return None  # a target is there but unreadable: don't guess
+            key = clf.nearest_of(icon, "BGRYL")
+            if key in out:
+                return None
             out[key] = max(0, val[1] - val[0])
         return out or None
 

@@ -9,7 +9,7 @@ Cell codes:
   A        anvil (forge; matches 3/4/5 like a gem, also destroyed by line clears/explosions)
   H        hammer (forge, not seen on a screenshot yet; treated like an anvil)
   L        scroll (research)
-  2-5      research multiplier xN: wildcard for mana colours and scrolls, multiplies the run's points
+  2-5      research multiplier xN: wildcard for mana colours (not scrolls), multiplies the run's points
   ?        unknown (not yet refilled / not recognised)
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 N = 8
 UNKNOWN = "?"
 BASIC = "BGRYPCS"  # what the game drops in as refill (approximation)
-WILD_FOR = "BGRYL"  # what a multiplier can stand in for
+WILD_FOR = "BGRY"  # what a multiplier can stand in for (mana colours only, not scrolls)
 
 
 def is_wild(cell: str) -> bool:

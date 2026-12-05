@@ -12,6 +12,7 @@ import numpy as np
 
 from .board import fmt, valid_moves
 from .modes import Forge, Research, parse_targets
+from .screens import Screens
 from .solver import rank
 from .stats import Stats
 from .ocr import FORGE_COUNTER, RESEARCH_COUNTERS, Counter, build_templates
@@ -82,7 +83,8 @@ def cmd_run(args):
     pyautogui.FAILSAFE = True  # slam the mouse into a screen corner to abort
     pyautogui.PAUSE = 0.05
 
-    clf, ocr = Classifier(), Counter()
+    clf, ocr, screens = Classifier(), Counter(), Screens()
+    last_img = [None]
     stats = Stats(args.db)
     sct = (getattr(mss, "MSS", None) or mss.mss)()  # mss>=10 renamed mss.mss -> mss.MSS
     mon = sct.monitors[args.monitor]
@@ -93,13 +95,14 @@ def cmd_run(args):
         if msg != last_status[0]:  # print each new state once, not every poll
             print(msg)
             if img is not None:
-                path = ROOT / "debug-capture.png"
+                path = ROOT / "debug-capture.jpg"
                 cv2.imwrite(str(path), img)
                 print(f"  saved what the bot sees to {path}")
             last_status[0] = msg
 
     def grab():
         img = np.ascontiguousarray(np.asarray(sct.grab(mon))[:, :, :3])
+        last_img[0] = img
         grid, rect = clf.read(img)
         if grid is None:
             dark = " (capture is black: use windowed or borderless mode)" if img.mean() < 5 else ""
@@ -128,6 +131,11 @@ def cmd_run(args):
     try:
         while True:
             grid, rect, img = stable_board()
+            if grid is None and last_img[0] is not None and screens.is_win(last_img[0]):
+                print("victory screen detected -> win")
+                if attempt is not None:
+                    stats.end(attempt, "win")
+                return
             if grid is None:
                 if attempt is not None:
                     won = args.mode == "forge" and anvils >= mode.target

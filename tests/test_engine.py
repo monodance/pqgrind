@@ -85,7 +85,7 @@ class Counters(unittest.TestCase):
     def test_counters_read(self):
         from pqgrind.ocr import Counter
         clf, ocr = Classifier(), Counter()
-        for name, want in (("forge-mode.jpg", (0, 21)), ("forge-14of21.png", (14, 21))):
+        for name, want in (("forge-mode.jpg", (0, 21)), ("forge-14of21.jpg", (14, 21))):
             img = cv2.imread(str(SHOTS / name))
             _, rect = clf.read(img)
             self.assertEqual(ocr.read(img, rect), want, name)
@@ -105,11 +105,9 @@ class Multipliers(unittest.TestCase):
         g = board({(4, 0): "S", (4, 1): "2", (5, 2): "S", (4, 2): "Z"})
         self.assertNotIn(((4, 2), (5, 2)), valid_moves(g, Research({"G": 1}).rules))
 
-    def test_four_with_multiplier_makes_scroll(self):
-        g = board({(2, 0): "L", (2, 1): "3", (2, 2): "L", (3, 3): "L", (2, 3): "Z"})
-        res = simulate(g, ((2, 3), (3, 3)), Research({"L": 100}).rules)
-        self.assertEqual(res.gains["L"], 4 * 2 * 3)
-        self.assertEqual(res.scrolls_made, 1)
+    def test_multiplier_does_not_match_scrolls(self):
+        g = board({(2, 0): "L", (2, 1): "3", (3, 2): "L", (2, 2): "Z"})
+        self.assertNotIn(((2, 2), (3, 2)), valid_moves(g, Research({"L": 10}).rules))
 
     def test_category_completion_clears_rest(self):
         mode = Research({"R": 3})
@@ -123,10 +121,10 @@ class Multipliers(unittest.TestCase):
 class Screenshots1440(unittest.TestCase):
     def test_multipliers_board_and_targets(self):
         from pqgrind.ocr import Counter
-        img = cv2.imread(str(SHOTS / "multipliers.png"))
+        img = cv2.imread(str(SHOTS / "multipliers.jpg"))
         clf = Classifier()
         grid, rect = clf.read(img)
-        want = json.loads((SHOTS / "labels.json").read_text())["multipliers.png"]
+        want = json.loads((SHOTS / "labels.json").read_text())["multipliers.jpg"]
         self.assertEqual(["".join(r) for r in grid], want)
         self.assertEqual(Counter().research_remaining(img, rect, clf),
                          {"G": 314, "R": 212, "Y": 138, "B": 47, "L": 22})
@@ -139,3 +137,23 @@ class Shapes(unittest.TestCase):
         res = simulate(g, ((0, 2), (0, 3)), Research({"G": 100}).rules)
         self.assertEqual(res.scrolls_made, 2)
         self.assertEqual(res.gains["G"], 5 * 3)
+
+
+class CompletedCounters(unittest.TestCase):
+    def test_coloured_completed_counters_and_wide_numbers(self):
+        from pqgrind.ocr import Counter
+        img = cv2.imread(str(SHOTS / "green-counter bug.jpg"))
+        clf = Classifier()
+        _, rect = clf.read(img)
+        self.assertEqual(Counter().research_remaining(img, rect, clf),
+                         {"G": 163, "R": 0, "Y": 0, "B": 0, "L": 0})
+
+
+class VictoryScreen(unittest.TestCase):
+    def test_victory_detected_only_on_win_screens(self):
+        from pqgrind.screens import Screens
+        s = Screens()
+        for name in ("forge-win-condition.jpg", "research-win-condition.jpg"):
+            self.assertTrue(s.is_win(cv2.imread(str(SHOTS / name))), name)
+        for name in ("forge-mode.jpg", "forge-14of21.jpg", "multipliers.jpg", "green-counter bug.jpg"):
+            self.assertFalse(s.is_win(cv2.imread(str(SHOTS / name))), name)
