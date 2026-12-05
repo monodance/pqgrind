@@ -1,4 +1,32 @@
 {
-  "forge-mode.jpg": ["BBPBGSGP", "BCSSYBSC", "RRCGBYGG", "YGABGRBG", "CGRSRCGP", "RSPGSCYB", "SBBRBGYR", "YBSPRPRP"],
-  "research-spell-mode.jpg": ["CGBRBSGC", "BCSGGYYG", "PPYRBPBS", "CBYXBYRC", "RGPPGCCP", "RYSYRCBY", "YCRCSBRR", "RPGGBRLR"]
+  "forge-mode.jpg": [
+    "BBPBGSGP",
+    "BCSSYBSC",
+    "RRCGBYGG",
+    "YGABGRBG",
+    "CGRSRCGP",
+    "RSPGSCYB",
+    "SBBRBGYR",
+    "YBSPRPRP"
+  ],
+  "research-spell-mode.jpg": [
+    "CGBRBSGC",
+    "BCSGGYYG",
+    "PPYRBPBS",
+    "CBYXBYRC",
+    "RGPPGCCP",
+    "RYSYRCBY",
+    "YCRCSBRR",
+    "RPGGBRLR"
+  ],
+  "multipliers.png": [
+    "BRY3SGBC",
+    "CGBCGGLS",
+    "PYRRBRRC",
+    "GSB5PXCB",
+    "PSCPLCSG",
+    "PCPCGSSC",
+    "CGCLCLRG",
+    "CYSCBRYP"
+  ]
 }

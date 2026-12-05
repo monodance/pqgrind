@@ -79,3 +79,63 @@ class Vision(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Counters(unittest.TestCase):
+    def test_counters_read(self):
+        from pqgrind.ocr import Counter
+        clf, ocr = Classifier(), Counter()
+        for name, want in (("forge-mode.jpg", (0, 21)), ("forge-14of21.png", (14, 21))):
+            img = cv2.imread(str(SHOTS / name))
+            _, rect = clf.read(img)
+            self.assertEqual(ocr.read(img, rect), want, name)
+        img = cv2.imread(str(SHOTS / "research-spell-mode.jpg"))
+        _, rect = clf.read(img)
+        self.assertEqual(ocr.research_remaining(img, rect, clf),
+                         {"G": 260, "R": 159, "Y": 82, "B": 349, "L": 28})
+
+
+class Multipliers(unittest.TestCase):
+    def test_multiplier_is_wild_and_multiplies(self):
+        g = board({(4, 0): "G", (4, 1): "2", (5, 2): "G", (4, 2): "Z"})
+        res = simulate(g, ((4, 2), (5, 2)), Research({"G": 100}).rules)
+        self.assertEqual(res.gains["G"], 6)  # 3 cells x2
+
+    def test_multiplier_does_not_match_skulls(self):
+        g = board({(4, 0): "S", (4, 1): "2", (5, 2): "S", (4, 2): "Z"})
+        self.assertNotIn(((4, 2), (5, 2)), valid_moves(g, Research({"G": 1}).rules))
+
+    def test_four_with_multiplier_makes_scroll(self):
+        g = board({(2, 0): "L", (2, 1): "3", (2, 2): "L", (3, 3): "L", (2, 3): "Z"})
+        res = simulate(g, ((2, 3), (3, 3)), Research({"L": 100}).rules)
+        self.assertEqual(res.gains["L"], 4 * 2 * 3)
+        self.assertEqual(res.scrolls_made, 1)
+
+    def test_category_completion_clears_rest(self):
+        mode = Research({"R": 3})
+        g = board({(0, 0): "R", (0, 1): "R", (1, 2): "R", (0, 2): "Z"})
+        reds_before = sum(r.count("R") for r in g)
+        res = simulate(g, ((0, 2), (1, 2)), mode.rules, None, mode.on_step)
+        self.assertEqual(sum(r.count("R") for r in res.grid), 0)
+        self.assertGreater(reds_before, 3)
+
+
+class Screenshots1440(unittest.TestCase):
+    def test_multipliers_board_and_targets(self):
+        from pqgrind.ocr import Counter
+        img = cv2.imread(str(SHOTS / "multipliers.png"))
+        clf = Classifier()
+        grid, rect = clf.read(img)
+        want = json.loads((SHOTS / "labels.json").read_text())["multipliers.png"]
+        self.assertEqual(["".join(r) for r in grid], want)
+        self.assertEqual(Counter().research_remaining(img, rect, clf),
+                         {"G": 314, "R": 212, "Y": 138, "B": 47, "L": 22})
+
+
+class Shapes(unittest.TestCase):
+    def test_corner_shape_counts_as_five(self):
+        # Г: G G G across row 0 (c0-c2) and down column 2 (r0-r2), corner at r0c2 filled by the swap
+        g = board({(0, 0): "G", (0, 1): "G", (1, 2): "G", (2, 2): "G", (0, 3): "G", (0, 2): "Z"})
+        res = simulate(g, ((0, 2), (0, 3)), Research({"G": 100}).rules)
+        self.assertEqual(res.scrolls_made, 2)
+        self.assertEqual(res.gains["G"], 5 * 3)

@@ -14,29 +14,39 @@ from .board import fmt, valid_moves
 from .modes import Forge, Research, parse_targets
 from .solver import rank
 from .stats import Stats
-from .vision import Classifier, build_prototypes, cell_center
+from .ocr import FORGE_COUNTER, RESEARCH_COUNTERS, Counter, build_templates
+from .vision import Classifier, build_prototypes, cell_center, locate_board
 
 ROOT = Path(__file__).resolve().parent.parent
 SHOTS = ROOT / "screenshots"
 
 
-def make_mode(args):
+def make_mode(args, remaining: dict | None = None):
     if args.mode == "forge":
         return Forge(args.anvils)
-    if not args.targets:
-        sys.exit("research mode needs --targets, e.g. G=260,R=159,Y=82,B=349,L=28 (remaining points)")
-    return Research(parse_targets(args.targets))
+    if args.targets:
+        return Research(parse_targets(args.targets))
+    if remaining:
+        return Research(remaining)
+    sys.exit("could not read research targets from screen; pass --targets G=260,R=159,Y=82,B=349,L=28")
 
 
 def cmd_analyze(args):
     img = cv2.imread(args.image)
     if img is None:
         sys.exit(f"cannot read {args.image}")
-    grid, rect = Classifier().read(img)
+    clf, ocr = Classifier(), Counter()
+    grid, rect = clf.read(img)
     if grid is None:
         sys.exit("board not found")
     print(f"board rect: {rect}\n{fmt(grid)}\n")
-    mode = make_mode(args)
+    remaining = None
+    if args.mode == "forge":
+        print(f"anvil counter: {ocr.read(img, rect)}")
+    else:
+        remaining = ocr.research_remaining(img, rect, clf)
+        print(f"research remaining: {remaining}")
+    mode = make_mode(args, remaining)
     t = time.time()
     ranked = rank(grid, mode)
     print(f"{len(ranked)} valid moves, ranked in {time.time() - t:.2f}s")
@@ -48,7 +58,13 @@ def cmd_analyze(args):
 def cmd_calibrate(args):
     labels = json.loads((SHOTS / "labels.json").read_text())
     n = build_prototypes([(SHOTS / f, rows) for f, rows in labels.items()])
-    print(f"saved {n} prototypes")
+    print(f"saved {n} gem prototypes")
+    samples = []
+    for f, texts in json.loads((SHOTS / "counters.json").read_text()).items():
+        img = cv2.imread(str(SHOTS / f))
+        boxes = [FORGE_COUNTER] if f.startswith("forge") else RESEARCH_COUNTERS
+        samples += [(img, locate_board(img), b, t) for b, t in zip(boxes, texts)]
+    print(f"saved {build_templates(samples)} digit templates")
 
 
 def cmd_report(args):
@@ -66,7 +82,7 @@ def cmd_run(args):
     pyautogui.FAILSAFE = True  # slam the mouse into a screen corner to abort
     pyautogui.PAUSE = 0.05
 
-    clf = Classifier()
+    clf, ocr = Classifier(), Counter()
     stats = Stats(args.db)
     sct = (getattr(mss, "MSS", None) or mss.mss)()  # mss>=10 renamed mss.mss -> mss.MSS
     mon = sct.monitors[args.monitor]
@@ -93,50 +109,68 @@ def cmd_run(args):
             status("waiting: some cells not recognised:\n" + fmt(grid), img)
         else:
             status("board found")
-        return grid, rect
+        return grid, rect, img
 
     def stable_board(timeout=8.0):
         """Wait until two reads in a row agree and every cell is recognised."""
         prev, t0 = None, time.time()
         while time.time() - t0 < timeout:
-            grid, rect = grab()
+            grid, rect, img = grab()
             if grid is not None and prev is not None and grid == prev \
                     and not any("?" in row for row in grid):
-                return grid, rect
+                return grid, rect, img
             prev = grid
             time.sleep(args.poll)
-        return None, None
+        return None, None, None
 
     print(f"mode={args.mode} click={'ON' if args.click else 'OFF (dry run)'}  Ctrl+C to stop")
     attempt, n_moves, anvils, mode, prev_grid = None, 0, 0, None, None
     try:
         while True:
-            grid, rect = stable_board()
+            grid, rect, img = stable_board()
             if grid is None:
                 if attempt is not None:
-                    print("board gone -> attempt ended")
-                    stats.end(attempt, "ended")
+                    won = args.mode == "forge" and anvils >= mode.target
+                    print(f"board gone -> attempt ended ({'win' if won else 'unknown result'})")
+                    stats.end(attempt, "win" if won else "ended")
                     attempt, prev_grid = None, None
                 time.sleep(1)
                 continue
+            remaining = ocr.research_remaining(img, rect, clf) if args.mode == "research" else None
             if attempt is None and args.click:
-                attempt, n_moves, anvils, mode = stats.start(args.mode), 0, 0, make_mode(args)
+                attempt, n_moves, anvils = stats.start(args.mode), 0, 0
+                mode, prev_grid = make_mode(args, remaining), None
                 print(f"attempt #{attempt} started")
-            mode = mode or make_mode(args)
+            mode = mode or make_mode(args, remaining)
 
-            # forge: count anvils destroyed by the previous move from what we observe
-            if prev_grid is not None and args.mode == "forge" and attempt is not None:
-                was = sum(r.count("A") + r.count("H") for r in prev_grid)
-                now = sum(r.count("A") + r.count("H") for r in grid)
-                changed = sum(a != b for ra, rb in zip(prev_grid, grid) for a, b in zip(ra, rb))
-                got = was if (was and changed > 40) else max(0, was - now)  # >40 changed = reset
-                if got:
-                    anvils += got
+            if args.mode == "forge":
+                counter = ocr.read(img, rect)  # on-screen "X / 21" is the source of truth
+                if counter:
+                    now_total, mode.target = counter
+                    got = now_total - anvils if attempt is not None and prev_grid is not None else 0
+                    anvils = now_total
+                else:  # fallback: infer from the board
+                    got = 0
+                    if prev_grid is not None:
+                        was = sum(r.count("A") + r.count("H") for r in prev_grid)
+                        now = sum(r.count("A") + r.count("H") for r in grid)
+                        changed = sum(a != b for ra, rb in zip(prev_grid, grid) for a, b in zip(ra, rb))
+                        got = was if (was and changed > 40) else max(0, was - now)  # >40 = reset
+                        anvils += got
+                if got > 0 and attempt is not None:
                     stats.set_anvils(attempt, n_moves, got, anvils)
                     print(f"  anvil! total {anvils}/{mode.target}")
                 if anvils >= mode.target:
-                    stats.end(attempt, "win")
+                    if attempt is not None:
+                        stats.end(attempt, "win")
                     print("forge target reached")
+                    return
+            elif remaining is not None:
+                mode.remaining = {k: v for k, v in remaining.items() if v > 0}
+                if mode.done:
+                    if attempt is not None:
+                        stats.end(attempt, "win")
+                    print("research targets reached")
                     return
 
             if not valid_moves(grid, mode.rules):
@@ -158,14 +192,12 @@ def cmd_run(args):
                 x, y = cell_center(rect, r, c)
                 pyautogui.click(mon["left"] + x, mon["top"] + y)
                 time.sleep(0.15)
+            # park the cursor left of the board: the hover glow would confuse recognition
+            pyautogui.moveTo(mon["left"] + max(0, rect[0] - rect[2] // 10), mon["top"] + rect[1] + rect[3] // 2)
             n_moves += 1
             stats.move(attempt, n_moves, best.move, best.score, 0, "/".join("".join(r) for r in grid))
-            if isinstance(mode, Research):
+            if isinstance(mode, Research) and remaining is None:  # counters unreadable: estimate
                 mode.apply(best.expected["gains"])
-                if mode.done:
-                    stats.end(attempt, "win")
-                    print("research targets reached (estimated)")
-                    return
             prev_grid = grid
             time.sleep(args.settle)
     except KeyboardInterrupt:
@@ -181,7 +213,7 @@ def main():
     def mode_args(sp):
         sp.add_argument("--mode", choices=["forge", "research"], required=True)
         sp.add_argument("--anvils", type=int, default=21, help="forge anvil target")
-        sp.add_argument("--targets", help="research remaining points, e.g. G=260,R=159,Y=82,B=349,L=28")
+        sp.add_argument("--targets", help="research remaining points (default: read from screen), e.g. G=260,R=159,Y=82,B=349,L=28")
 
     a = sub.add_parser("analyze", help="read a screenshot and rank moves")
     a.add_argument("image")

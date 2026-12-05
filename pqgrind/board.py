@@ -9,6 +9,7 @@ Cell codes:
   A        anvil (forge; matches 3/4/5 like a gem, also destroyed by line clears/explosions)
   H        hammer (forge, not seen on a screenshot yet; treated like an anvil)
   L        scroll (research)
+  2-5      research multiplier xN: wildcard for mana colours and scrolls, multiplies the run's points
   ?        unknown (not yet refilled / not recognised)
 """
 from __future__ import annotations
@@ -19,12 +20,17 @@ from dataclasses import dataclass, field
 N = 8
 UNKNOWN = "?"
 BASIC = "BGRYPCS"  # what the game drops in as refill (approximation)
+WILD_FOR = "BGRYL"  # what a multiplier can stand in for
+
+
+def is_wild(cell: str) -> bool:
+    return cell.isdigit()
 
 
 def match_key(cell: str) -> str | None:
     if cell == "X":
         return "S"
-    if cell == UNKNOWN:
+    if cell == UNKNOWN or is_wild(cell):
         return None
     return cell  # anvils/hammers match 3/4/5 like gems
 
@@ -47,23 +53,35 @@ class Run:
     key: str
     cells: list[tuple[int, int]]
     horizontal: bool
+    wild_mult: int = 1  # product of multipliers inside the run
 
 
 def find_runs(g: Grid) -> list[Run]:
     runs: list[Run] = []
     for horizontal in (True, False):
         for a in range(N):
-            b = 0
-            while b < N:
-                cell = g[a][b] if horizontal else g[b][a]
-                key = match_key(cell)
-                e = b + 1
-                while e < N and key is not None and match_key(g[a][e] if horizontal else g[e][a]) == key:
-                    e += 1
-                if key is not None and e - b >= 3:
-                    cells = [(a, i) if horizontal else (i, a) for i in range(b, e)]
-                    runs.append(Run(key, cells, horizontal))
-                b = e
+            line = [g[a][i] if horizontal else g[i][a] for i in range(N)]
+            keys = {match_key(c) for c in line} - {None}
+            for key in keys:
+                wild_ok = key in WILD_FOR
+                ok = [match_key(c) == key or (wild_ok and is_wild(c)) for c in line]
+                b = 0
+                while b < N:
+                    if not ok[b]:
+                        b += 1
+                        continue
+                    e = b
+                    while e < N and ok[e]:
+                        e += 1
+                    seg = range(b, e)
+                    if e - b >= 3 and any(match_key(line[i]) == key for i in seg):
+                        mult = 1
+                        for i in seg:
+                            if is_wild(line[i]):
+                                mult *= int(line[i])
+                        cells = [(a, i) if horizontal else (i, a) for i in seg]
+                        runs.append(Run(key, cells, horizontal, mult))
+                    b = e
     return runs
 
 
@@ -109,6 +127,7 @@ def all_swaps(g: Grid, rules: Rules):
 
 
 def _creates_match(g: Grid, r: int, c: int) -> bool:
+    """Fast local check, valid only when the board has no multipliers."""
     key = match_key(g[r][c])
     if key is None:
         return False
@@ -127,9 +146,14 @@ def _creates_match(g: Grid, r: int, c: int) -> bool:
 
 def valid_moves(g: Grid, rules: Rules) -> list[Move]:
     out = []
+    wild = any(is_wild(c) for row in g for c in row)
     for (a, b) in all_swaps(g, rules):
         _swap(g, a, b)
-        if _creates_match(g, *a) or _creates_match(g, *b):
+        if wild:
+            hit = any(a in run.cells or b in run.cells for run in find_runs(g))
+        else:
+            hit = _creates_match(g, *a) or _creates_match(g, *b)
+        if hit:
             out.append((a, b))
         _swap(g, a, b)
     return out
@@ -137,6 +161,31 @@ def valid_moves(g: Grid, rules: Rules) -> list[Move]:
 
 def _swap(g: Grid, a, b):
     g[a[0]][a[1]], g[b[0]][b[1]] = g[b[0]][b[1]], g[a[0]][a[1]]
+
+
+def _group(runs: list[Run], g: Grid) -> list[dict]:
+    """Merge same-colour runs that cross or touch (L/T/Г shapes) into one match.
+
+    A Г made of 3 + 3 sharing the corner is 5 gems, so it counts as a 5-match.
+    """
+    groups: list[dict] = []
+    for run in runs:
+        cells = set(run.cells)
+        hit = [gr for gr in groups if gr["key"] == run.key and gr["cells"] & cells]
+        merged = {"key": run.key, "cells": cells, "runs": [run]}
+        for gr in hit:
+            merged["cells"] |= gr["cells"]
+            merged["runs"] += gr["runs"]
+            groups.remove(gr)
+        groups.append(merged)
+    for gr in groups:
+        mult = 1
+        for r, c in gr["cells"]:
+            if is_wild(g[r][c]):
+                mult *= int(g[r][c])
+        gr["wild_mult"] = mult
+        gr["cells"] = sorted(gr["cells"])
+    return groups
 
 
 def simulate(grid: Grid, move: Move, rules: Rules, rng: random.Random | None = None,
@@ -160,25 +209,26 @@ def simulate(grid: Grid, move: Move, rules: Rules, rng: random.Random | None = N
         clear: set[tuple[int, int]] = set(extra)
         spawn: dict[tuple[int, int], str] = {}
         counted: set[tuple[int, int]] = set()
-        for run in runs:
-            n = len(run.cells)
+        for grp in _group(runs, g):
+            cells = grp["cells"]
+            n = len(cells)
             mult = 1
-            clear.update(run.cells)
+            clear.update(cells)
             if rules.scrolls_on_4_5 and n >= 4:
                 mult = 2 if n == 4 else 3
                 k = 1 if n == 4 else 2
-                spots = [p for p in run.cells if p in focus] + [p for p in run.cells if p not in focus]
+                spots = [p for p in cells if p in focus] + [p for p in cells if p not in focus]
                 for p in spots[:k]:
                     spawn[p] = "L"
                 res.scrolls_made += k
-            if rules.line_clear_on_4 and n == 4:
+            for run in grp["runs"]:
                 line = [(run.cells[0][0], i) if run.horizontal else (i, run.cells[0][1]) for i in range(N)]
-                clear.update(line)
-            if rules.same_clear_on_5 and n >= 5:
-                line = [(run.cells[0][0], i) if run.horizontal else (i, run.cells[0][1]) for i in range(N)]
-                clear.update(p for p in line if match_key(g[p[0]][p[1]]) == run.key)
-            res.gains[run.key] = res.gains.get(run.key, 0) + n * mult
-            counted.update(run.cells)
+                if rules.line_clear_on_4 and n == 4:
+                    clear.update(line)
+                if rules.same_clear_on_5 and n >= 5:
+                    clear.update(p for p in line if match_key(g[p[0]][p[1]]) == grp["key"])
+            res.gains[grp["key"]] = res.gains.get(grp["key"], 0) + n * mult * grp["wild_mult"]
+            counted.update(cells)
         # +5 skull explosions (chain)
         todo = [p for p in clear if g[p[0]][p[1]] == "X"]
         exploded = set()
